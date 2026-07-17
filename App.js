@@ -53,6 +53,9 @@ const lastSearchDateKeyFor = (workId) => `@record_app_last_search_date:${workId}
 // 작품별로 저장해둔다. (기존에는 화면 state로만 남아있어서 앱을 재시작하면 사라졌음)
 const lastStartTimeKeyFor = (workId) => `@record_app_last_start_time:${workId}`;
 const lastEndTimeKeyFor = (workId) => `@record_app_last_end_time:${workId}`;
+// 지난 기록 카드를 펼쳐서 본 적이 있는 기록 id 목록. 카드 내용은 기본은 접힌 상태로
+// 보여주다가, 한 번 펼치면 그 상태를 기억해서 다음에 목록을 열어도 계속 펼쳐진 채로 보여준다.
+const expandedCardsKeyFor = (workId) => `@record_app_expanded_cards:${workId}`;
 
 function makeWorkId() {
   return `work-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -73,9 +76,9 @@ const WEATHER_OPTIONS = [
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
-// 지난 기록 목록을 보여주는 사이드 모달(드로어)의 폭. 화면이 넓어도 너무 커지지 않게 상한을 둠
+// 지난 기록 목록을 보여주는 사이드 모달(드로어)의 폭. 화면 전체를 차지하게 한다.
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const LIST_DRAWER_WIDTH = Math.min(SCREEN_WIDTH * 0.86, 420);
+const LIST_DRAWER_WIDTH = SCREEN_WIDTH;
 
 function pad(n) {
   return n.toString().padStart(2, '0');
@@ -187,10 +190,34 @@ function formatMonthLabel(key) {
   return `${m[1]}년 ${Number(m[2])}월`;
 }
 
-// 정렬 기준 시각(ms). 신규 레코드는 정확한 sortKey를 저장하고,
-// 예전 레코드는 저장 당시의 createdAt으로 대체함
+// 'startTime'/'endTime'에 저장된 표시용 문자열("오후 11:30")에서 24시간제 시/분을 뽑아낸다.
+// 형식이 다르면(알 수 없는 데이터) null 반환.
+function parsePeriodTimeString(timeStr) {
+  const match = (timeStr || '').match(/(오전|오후)\s*(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const isPm = match[1] === '오후';
+  let hour = Number(match[2]) % 12;
+  if (isPm) hour += 12;
+  return { hour, minute: Number(match[3]) };
+}
+
+// 정렬 기준 시각(ms). 신규 레코드는 저장할 때 정확한 sortKey를 함께 저장해두지만,
+// sortKey가 없는 예전 기록(이 필드가 생기기 전 버전에서 만들어졌거나 가져오기 등으로
+// 들어온 기록)은 createdAt(앱에 "입력한/저장한" 시각)으로 대체하면 안 된다 — 그건
+// 실제 기록 시각과 무관해서, 예를 들어 "오후 11:30" 기록을 "오후 12:30" 기록보다
+// 나중에 입력했다면 실제로는 더 늦은 시각인데도 목록에서 먼저(더 이전 것처럼) 나오는
+// 문제가 생긴다. 그래서 sortKey가 없으면 date + startTime으로 실제 시각을 다시 계산한다.
 function getSortKey(item) {
   if (typeof item.sortKey === 'number') return item.sortKey;
+
+  const dateParsed = parseDateKey(getDateKey(item));
+  if (dateParsed) {
+    const parsedTime = parsePeriodTimeString(item.startTime);
+    const hour = parsedTime ? parsedTime.hour : typeof item.startHour === 'number' ? item.startHour : null;
+    const minute = parsedTime ? parsedTime.minute : 0;
+    if (hour !== null) dateParsed.setHours(hour, minute, 0, 0);
+    return dateParsed.getTime();
+  }
   if (typeof item.createdAt === 'number') return item.createdAt;
   return 0;
 }
@@ -393,8 +420,19 @@ function TimePicker({ value, onChange }) {
   // 두 자리 숫자를 아예 입력할 수 없게 된다. 오전/오후 전환이나 수정 화면 진입처럼
   // "내가 타이핑한 게 아닌" 외부 변경에서만 텍스트를 동기화하도록 구분한다.)
   const skipNextSyncRef = useRef(false);
+  // 시(hour) 입력창 — 피커가 열리자마자 여기로 포커스를 자동으로 옮기기 위한 참조
+  const hourInputRef = useRef(null);
   // 시(hour) 두 자리를 다 입력했을 때 분(minute) 입력창으로 자동으로 넘어가기 위한 참조
   const minuteInputRef = useRef(null);
+
+  // 피커가 열릴 때(=이 컴포넌트가 마운트될 때) 시간 버튼을 한 번 더 눌러 입력창을
+  // 직접 탭하지 않아도, 바로 이어서 숫자를 입력할 수 있도록 시(hour) 입력창에
+  // 자동으로 포커스를 준다. selectTextOnFocus 덕분에 기존 값이 선택된 채로 열려서
+  // 숫자를 치면 바로 덮어써진다.
+  useEffect(() => {
+    const timer = setTimeout(() => hourInputRef.current?.focus(), 50);
+    return () => clearTimeout(timer);
+  }, []);
 
   // 오전/오후 전환이나 외부에서 값이 바뀌었을 때 입력창 텍스트도 함께 동기화
   useEffect(() => {
@@ -456,6 +494,7 @@ function TimePicker({ value, onChange }) {
     <View style={styles.timeWrap}>
       <View style={styles.timeInputRow}>
         <TextInput
+          ref={hourInputRef}
           style={styles.timeTextInput}
           value={hourText}
           onChangeText={handleHourChange}
@@ -483,7 +522,7 @@ function TimePicker({ value, onChange }) {
 // 기록 카드 하나. 시간은 평소엔 완전히 숨겨져 있다가(카드 위에 아무것도 얹히지 않도록)
 // 헤더 안의 작은 시계 아이콘을 탭하면, 카드 바로 위에 분리된 탭 형태로 펼쳐져서 보여줌.
 // 카드마다 독립적으로 펼침 상태를 가져야 하므로 별도 컴포넌트로 분리.
-const RecordCard = React.memo(function RecordCard({ item, isSelected, isEditing, selectMode, weatherIcon, onToggleSelect, onRequestEdit }) {
+const RecordCard = React.memo(function RecordCard({ item, isSelected, isEditing, isExpanded, selectMode, weatherIcon, onToggleSelect, onRequestEdit, onToggleExpand }) {
   const [timeOpen, setTimeOpen] = useState(false);
 
   return (
@@ -499,6 +538,7 @@ const RecordCard = React.memo(function RecordCard({ item, isSelected, isEditing,
         activeOpacity={0.7}
         onPress={() => {
           if (selectMode) onToggleSelect(item.id);
+          else onToggleExpand(item.id);
         }}
         onLongPress={() => {
           if (!selectMode) onRequestEdit(item);
@@ -511,7 +551,9 @@ const RecordCard = React.memo(function RecordCard({ item, isSelected, isEditing,
               {isSelected && <Text style={styles.selectCircleCheck}>✓</Text>}
             </View>
           )}
-          <Text style={styles.cardPlace}>{item.place || '장소 미입력'}</Text>
+          <Text style={styles.cardPlace} numberOfLines={2}>
+            {item.place || '장소 미입력'}
+          </Text>
           <TouchableOpacity
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             onPress={() => setTimeOpen((v) => !v)}
@@ -519,8 +561,11 @@ const RecordCard = React.memo(function RecordCard({ item, isSelected, isEditing,
             <Text style={styles.cardTimeToggle}>🕒</Text>
           </TouchableOpacity>
           <Text style={styles.cardWeather}>{weatherIcon}</Text>
+          {/* 평소엔 장소/시간/날씨만 보이다가, 카드를 탭하면 내용이 펼쳐진다는 걸
+              은근하게 알려주는 작은 화살표. 펼침 상태에 따라 방향만 바뀐다. */}
+          <Text style={styles.cardExpandChevron}>{isExpanded ? '⌃' : '⌄'}</Text>
         </View>
-        <Text style={styles.cardContent}>{item.content}</Text>
+        {isExpanded && <Text style={styles.cardContent}>{item.content}</Text>}
       </TouchableOpacity>
     </View>
   );
@@ -805,6 +850,10 @@ function App() {
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set());
 
+  // 지난 기록 카드의 펼침/접힘 상태. 기본은 접힌 상태이고, 한 번 펼친 카드는
+  // (currentWorkId별로) 저장해뒀다가 다음에 목록을 열었을 때도 그대로 펼쳐서 보여준다.
+  const [expandedIds, setExpandedIds] = useState(new Set());
+
   // 지난 기록 목록은 이제 폼과 분리된 사이드 모달(드로어)에서 본다.
   // drawerMounted: Modal이 실제로 화면에 떠있는지 (닫힘 애니메이션이 끝나야 false가 됨)
   const [drawerMounted, setDrawerMounted] = useState(false);
@@ -981,6 +1030,20 @@ function App() {
         const parsedEndTime = parseTimeKey(savedEndTime, new Date());
         setStartTime(parsedStartTime || new Date());
         setEndTime(parsedEndTime || new Date());
+
+        // 지난 기록 카드 중 이전에 펼쳐서 본 카드들의 id를 복원한다.
+        const savedExpandedRaw = await AsyncStorage.getItem(expandedCardsKeyFor(currentWorkId));
+        if (cancelled) return;
+        let restoredExpanded = new Set();
+        if (savedExpandedRaw) {
+          try {
+            const arr = JSON.parse(savedExpandedRaw);
+            if (Array.isArray(arr)) restoredExpanded = new Set(arr);
+          } catch (e) {
+            console.warn('펼침 상태 파싱 실패', e);
+          }
+        }
+        setExpandedIds(restoredExpanded);
 
         // 작품을 바꾸면 이전 작품에서 하던 수정/선택 모드/필터 상태는 새 작품과
         // 무관하므로 초기화한다.
@@ -1375,6 +1438,7 @@ function App() {
                 AsyncStorage.removeItem(lastSearchDateKeyFor(workId)),
                 AsyncStorage.removeItem(lastStartTimeKeyFor(workId)),
                 AsyncStorage.removeItem(lastEndTimeKeyFor(workId)),
+                AsyncStorage.removeItem(expandedCardsKeyFor(workId)),
               ]).catch(() => {});
               if (currentWorkId === workId) {
                 setCurrentWorkId(next[0].id);
@@ -1501,7 +1565,12 @@ function App() {
         };
         const next = [newRecord, ...records].sort((a, b) => getSortKey(b) - getSortKey(a));
         const ok = await persist(next);
-        if (ok) showToast('저장되었어요');
+        if (ok) {
+          showToast('저장되었어요');
+          // 다음 기록은 보통 이 기록이 끝난 시점부터 이어지므로, 종료 시간을
+          // 다음 기록의 시작 시간으로 미리 채워둔다. (수정 저장 시에는 적용하지 않음)
+          setStartTime(endTime);
+        }
       }
       resetForm();
     } finally {
@@ -1509,7 +1578,9 @@ function App() {
     }
   };
 
-  const handleEdit = useCallback((item) => {
+  // 실제로 폼에 값을 채워넣고 수정 모드로 전환하는 부분.
+  // handleEdit에서 "덮어써도 되는지" 확인이 끝난 뒤에만 호출된다.
+  const applyEdit = useCallback((item) => {
     // 폼에 기존 값 채워넣고 수정 모드로 전환, 화면 맨 위로 스크롤
     const [y, m, d] = (item.date || '').split('-').map(Number);
     const baseDate = y && m && d ? new Date(y, m - 1, d) : new Date();
@@ -1519,12 +1590,9 @@ function App() {
       if (typeof hourFallback === 'number') {
         next.setHours(hourFallback);
       }
-      const match = (timeStr || '').match(/(오전|오후)\s*(\d{1,2}):(\d{2})/);
-      if (match) {
-        const isPmStr = match[1] === '오후';
-        let hour = Number(match[2]) % 12;
-        if (isPmStr) hour += 12;
-        next.setHours(hour, Number(match[3]), 0, 0);
+      const parsedTime = parsePeriodTimeString(timeStr);
+      if (parsedTime) {
+        next.setHours(parsedTime.hour, parsedTime.minute, 0, 0);
       }
       return next;
     };
@@ -1546,6 +1614,32 @@ function App() {
       // 스크롤할 대상이 없는 경우 조용히 무시
     }
   }, [closeListDrawer]);
+
+  // 지난 기록을 꾹 눌러 수정하러 들어가기 전에, 지금 폼에 저장 안 된 내용(새로 작성 중이거나
+  // 다른 기록을 수정하던 중)이 있으면 먼저 확인을 받는다. 확인 없이 바로 덮어쓰면 작성 중이던
+  // 내용이 예고 없이 사라지기 때문.
+  const handleEdit = useCallback(
+    (item) => {
+      // 같은 기록을 다시 누른 경우는 덮어쓸 내용이 없으므로 바로 진행
+      if (editingId === item.id) {
+        applyEdit(item);
+        return;
+      }
+      if (hasUnsavedFormInput()) {
+        Alert.alert(
+          '작성 중인 내용이 있어요',
+          '다른 기록을 불러오면 지금 쓰고 있는 내용은 저장되지 않고 사라져요. 그래도 불러올까요?',
+          [
+            { text: '취소', style: 'cancel' },
+            { text: '불러오기', style: 'destructive', onPress: () => applyEdit(item) },
+          ]
+        );
+        return;
+      }
+      applyEdit(item);
+    },
+    [editingId, content, place, applyEdit]
+  );
 
   const handleCancelEdit = () => {
     resetForm();
@@ -1570,6 +1664,48 @@ function App() {
       return next;
     });
   }, []);
+
+  // 카드를 탭해서 내용을 펼치거나 접을 때 호출. 펼침 상태는 다음에 앱을 다시 열어도
+  // 그대로 유지되도록 작품별로 저장해둔다.
+  const toggleCardExpanded = useCallback(
+    (id) => {
+      setExpandedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        if (currentWorkId) {
+          AsyncStorage.setItem(expandedCardsKeyFor(currentWorkId), JSON.stringify(Array.from(next))).catch((e) =>
+            console.warn('펼침 상태 저장 실패', e)
+          );
+        }
+        return next;
+      });
+    },
+    [currentWorkId]
+  );
+
+  // 기록이 삭제되거나(선택 삭제, 가져오기의 "전체 교체" 등) records 배열이 바뀌면,
+  // 더 이상 존재하지 않는 기록의 펼침 상태가 저장소에 계속 쌓여있지 않도록 실제
+  // 기록 목록과 동기화해서 정리한다. records가 바뀔 때마다 자동으로 돌기 때문에
+  // 앞으로 기록을 지우는 경로가 추가되더라도 여기서 한 번에 정리된다.
+  useEffect(() => {
+    if (!loaded || !currentWorkId) return;
+    setExpandedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(records.map((r) => r.id));
+      let changed = false;
+      const next = new Set();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      if (!changed) return prev;
+      AsyncStorage.setItem(expandedCardsKeyFor(currentWorkId), JSON.stringify(Array.from(next))).catch((e) =>
+        console.warn('펼침 상태 정리 실패', e)
+      );
+      return next;
+    });
+  }, [records, loaded, currentWorkId]);
 
   const handleSelectAll = useCallback(() => {
     setSelectedIds((prev) =>
@@ -1637,17 +1773,19 @@ function App() {
           item={item}
           isSelected={isSelected}
           isEditing={editingId === item.id}
+          isExpanded={expandedIds.has(item.id)}
           selectMode={selectMode}
           weatherIcon={weatherEmoji(item.weather)}
           onToggleSelect={toggleSelectItem}
           onRequestEdit={handleEdit}
+          onToggleExpand={toggleCardExpanded}
         />
       );
     },
-    // onToggleSelect/onRequestEdit는 useCallback으로 고정된 참조라 여기 넣지 않아도
-    // 안전하지만, 명시성을 위해 남겨둠. records는 본문에서 쓰지 않으므로 제외해서
+    // onToggleSelect/onRequestEdit/onToggleExpand는 useCallback으로 고정된 참조라 여기 넣지
+    // 않아도 안전하지만, 명시성을 위해 남겨둠. records는 본문에서 쓰지 않으므로 제외해서
     // 기록이 늘어나도(수정/삭제/추가 시) 리스트 전체가 불필요하게 다시 렌더링되지 않게 함.
-    [editingId, selectMode, selectedIds, toggleSelectItem, handleEdit]
+    [editingId, selectMode, selectedIds, expandedIds, toggleSelectItem, handleEdit, toggleCardExpanded]
   );
 
 
@@ -2410,15 +2548,7 @@ const styles = StyleSheet.create({
   drawerPanel: {
     height: '100%',
     backgroundColor: '#FBF6F0',
-    borderTopLeftRadius: 18,
-    borderBottomLeftRadius: 18,
     overflow: 'hidden',
-    // 은은한 그림자로 메인 화면과 구분되는 패널임을 드러냄
-    shadowColor: '#000',
-    shadowOffset: { width: -2, height: 0 },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    elevation: 12,
   },
   drawerHeaderBar: {
     flexDirection: 'row',
@@ -2536,23 +2666,27 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFF6EC',
   },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
-  cardPlace: { flex: 1, fontSize: 30, fontWeight: '700', color: '#3E362D' },
+  // 장소가 카드에서 가장 먼저 눈에 들어와야 하므로, 본문보다 확실히 크고
+  // 진한 포인트 색을 써서 다른 요소들과 대비되게 한다.
+  cardPlace: { flex: 1, fontSize: 34, fontWeight: '800', color: '#8A4B2E', letterSpacing: 0.2 },
+  cardExpandChevron: { fontSize: 20, color: '#B0A38F', marginLeft: 2 },
   // 평소엔 존재감 없이 묻혀 있다가, 궁금할 때만 누르는 작은 시계 아이콘
   cardTimeToggle: { fontSize: 20, opacity: 0.45 },
   // 카드 본문과는 분리된, 카드 위에 붙는 탭 형태. 평소엔 렌더링 자체가 안 되다가 열었을 때만 나타남
   cardTimeBadge: {
     alignSelf: 'flex-start',
     backgroundColor: '#F6DCC4',
-    borderTopLeftRadius: 10,
-    borderTopRightRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
+    paddingHorizontal: 15,
+    paddingVertical: 7,
     marginLeft: 10,
   },
-  cardTimeBadgeText: { fontSize: 21, fontWeight: '700', color: '#8A4B2E' },
-  cardWeather: { fontSize: 35 },
+  cardTimeBadgeText: { fontSize: 26, fontWeight: '700', color: '#8A4B2E' },
+  cardWeather: { fontSize: 30 },
   cardTime: { fontSize: 28, color: '#9C8F7E', marginTop: 6 },
-  cardContent: { fontSize: 30, color: '#4A4038', marginTop: 8, lineHeight: 35 },
+  // 장소보다는 한 단계 눌러줘서(크기/색 대비) 장소가 더 도드라져 보이게 함
+  cardContent: { fontSize: 28, color: '#6B6155', marginTop: 8, lineHeight: 34 },
   sectionHeader: {
     backgroundColor: '#FBF6F0',
     paddingHorizontal: 20,
