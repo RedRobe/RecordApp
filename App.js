@@ -56,6 +56,10 @@ const lastEndTimeKeyFor = (workId) => `@record_app_last_end_time:${workId}`;
 // 지난 기록 카드를 펼쳐서 본 적이 있는 기록 id 목록. 카드 내용은 기본은 접힌 상태로
 // 보여주다가, 한 번 펼치면 그 상태를 기억해서 다음에 목록을 열어도 계속 펼쳐진 채로 보여준다.
 const expandedCardsKeyFor = (workId) => `@record_app_expanded_cards:${workId}`;
+// 지난 기록 카드의 "시간 열림" 상태(카드 위 시간 배지를 펼쳐봤는지 여부)도 펼침 상태와
+// 같은 방식으로 작품별로 저장해서, 앱을 다시 켜도 마지막에 열어봤던 카드의 시간이
+// 그대로 열린 채로 보이게 한다.
+const timeOpenCardsKeyFor = (workId) => `@record_app_time_open_cards:${workId}`;
 
 function makeWorkId() {
   return `work-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -521,13 +525,12 @@ function TimePicker({ value, onChange }) {
 
 // 기록 카드 하나. 시간은 평소엔 완전히 숨겨져 있다가(카드 위에 아무것도 얹히지 않도록)
 // 헤더 안의 작은 시계 아이콘을 탭하면, 카드 바로 위에 분리된 탭 형태로 펼쳐져서 보여줌.
-// 카드마다 독립적으로 펼침 상태를 가져야 하므로 별도 컴포넌트로 분리.
-const RecordCard = React.memo(function RecordCard({ item, isSelected, isEditing, isExpanded, selectMode, weatherIcon, onToggleSelect, onRequestEdit, onToggleExpand }) {
-  const [timeOpen, setTimeOpen] = useState(false);
-
+// 펼침(isExpanded)과 마찬가지로 시간 열림(isTimeOpen)도 부모가 카드 id 단위로 관리하고
+// 저장소에 저장해서, 어떤 카드를 열어봤는지 앱을 다시 켜도 그대로 유지되게 한다.
+const RecordCard = React.memo(function RecordCard({ item, isSelected, isEditing, isExpanded, isTimeOpen, selectMode, weatherIcon, onToggleSelect, onRequestEdit, onToggleExpand, onToggleTime }) {
   return (
     <View style={styles.cardWrap}>
-      {timeOpen && (
+      {isTimeOpen && (
         <View style={styles.cardTimeBadge}>
           <Text style={styles.cardTimeBadgeText}>
             {item.startTime} ~ {item.endTime}
@@ -556,7 +559,7 @@ const RecordCard = React.memo(function RecordCard({ item, isSelected, isEditing,
           </Text>
           <TouchableOpacity
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            onPress={() => setTimeOpen((v) => !v)}
+            onPress={() => onToggleTime(item.id)}
           >
             <Text style={styles.cardTimeToggle}>🕒</Text>
           </TouchableOpacity>
@@ -590,7 +593,8 @@ const ListDrawer = React.memo(function ListDrawer({
   selectMode,
   selectedIds,
   toggleSelectMode,
-  handleSelectAll,
+  allTimesOpen,
+  toggleAllTimesOpen,
   handleDeleteSelected,
   showDateFilterPicker,
   setShowDateFilterPicker,
@@ -715,6 +719,21 @@ const ListDrawer = React.memo(function ListDrawer({
                     {listFilterLabel} · {displayedRecordsCount}건
                   </Text>
                   <TouchableOpacity
+                    style={[styles.selectModeButton, allTimesOpen && styles.selectModeButtonActive]}
+                    onPress={toggleAllTimesOpen}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  >
+                    <Text
+                      style={[
+                        styles.selectModeButtonText,
+                        allTimesOpen && styles.selectModeButtonTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {allTimesOpen ? '🕒 시간닫기' : '🕒 시간열기'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
                     style={[styles.selectModeButton, selectMode && styles.selectModeButtonActive]}
                     onPress={toggleSelectMode}
                   >
@@ -731,13 +750,6 @@ const ListDrawer = React.memo(function ListDrawer({
 
                 {selectMode && (
                   <View style={styles.selectBar}>
-                    <TouchableOpacity onPress={handleSelectAll} style={styles.selectAllButton}>
-                      <Text style={styles.selectAllButtonText}>
-                        {selectedIds.size > 0 && selectedIds.size === displayedRecordsCount
-                          ? '전체 해제'
-                          : '전체 선택'}
-                      </Text>
-                    </TouchableOpacity>
                     <Text style={styles.selectCountText}>{selectedIds.size}개 선택됨</Text>
                     <TouchableOpacity
                       onPress={handleDeleteSelected}
@@ -849,6 +861,11 @@ function App() {
   // 꾹 누르면(long press) 언제든 수정 모드로 진입한다.
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set());
+
+  // 지난 기록 카드의 "시간 열림" 상태. expandedIds(내용 펼침)와 똑같은 방식으로 카드 id
+  // 단위 Set으로 관리하고 작품별로 저장해서, 어떤 카드의 시간을 열어봤는지 앱을 다시 켜도
+  // 그대로 유지되게 한다(사라지면 사라진 상태로, 열려있으면 열린 상태로 저장됨).
+  const [timeOpenIds, setTimeOpenIds] = useState(new Set());
 
   // 지난 기록 카드의 펼침/접힘 상태. 기본은 접힌 상태이고, 한 번 펼친 카드는
   // (currentWorkId별로) 저장해뒀다가 다음에 목록을 열었을 때도 그대로 펼쳐서 보여준다.
@@ -1044,6 +1061,20 @@ function App() {
           }
         }
         setExpandedIds(restoredExpanded);
+
+        // 지난 기록 카드 중 이전에 시간을 열어서 본 카드들의 id를 복원한다.
+        const savedTimeOpenRaw = await AsyncStorage.getItem(timeOpenCardsKeyFor(currentWorkId));
+        if (cancelled) return;
+        let restoredTimeOpen = new Set();
+        if (savedTimeOpenRaw) {
+          try {
+            const arr = JSON.parse(savedTimeOpenRaw);
+            if (Array.isArray(arr)) restoredTimeOpen = new Set(arr);
+          } catch (e) {
+            console.warn('시간 열림 상태 파싱 실패', e);
+          }
+        }
+        setTimeOpenIds(restoredTimeOpen);
 
         // 작품을 바꾸면 이전 작품에서 하던 수정/선택 모드/필터 상태는 새 작품과
         // 무관하므로 초기화한다.
@@ -1439,6 +1470,7 @@ function App() {
                 AsyncStorage.removeItem(lastStartTimeKeyFor(workId)),
                 AsyncStorage.removeItem(lastEndTimeKeyFor(workId)),
                 AsyncStorage.removeItem(expandedCardsKeyFor(workId)),
+                AsyncStorage.removeItem(timeOpenCardsKeyFor(workId)),
               ]).catch(() => {});
               if (currentWorkId === workId) {
                 setCurrentWorkId(next[0].id);
@@ -1656,6 +1688,9 @@ function App() {
     });
   }, [editingId, resetForm]);
 
+  // 지난 기록의 모든 카드 시간을 한 번에 열고/닫는 토글은 표시 중인 기록 목록(displayedRecords)이
+  // 필요해서 그 값이 정의된 아래쪽(재정렬/필터 useMemo 이후)에서 선언한다.
+
   const toggleSelectItem = useCallback((id) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -1707,13 +1742,46 @@ function App() {
     });
   }, [records, loaded, currentWorkId]);
 
-  const handleSelectAll = useCallback(() => {
-    setSelectedIds((prev) =>
-      prev.size === displayedRecords.length
-        ? new Set()
-        : new Set(displayedRecords.map((r) => r.id))
-    );
-  }, [displayedRecords]);
+  // 카드의 시계 아이콘을 탭해서 시간을 열거나 닫을 때 호출. 펼침 상태와 마찬가지로
+  // 다음에 앱을 다시 열어도 열려 있던 카드는 열린 채로, 닫혀 있던 카드는 닫힌 채로
+  // 보이도록 작품별로 저장해둔다.
+  const toggleCardTimeOpen = useCallback(
+    (id) => {
+      setTimeOpenIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        if (currentWorkId) {
+          AsyncStorage.setItem(timeOpenCardsKeyFor(currentWorkId), JSON.stringify(Array.from(next))).catch((e) =>
+            console.warn('시간 열림 상태 저장 실패', e)
+          );
+        }
+        return next;
+      });
+    },
+    [currentWorkId]
+  );
+
+  // 기록이 삭제되면 더 이상 존재하지 않는 기록의 "시간 열림" 상태도 저장소에 계속
+  // 쌓여있지 않도록 실제 기록 목록과 동기화해서 정리한다. (펼침 상태 정리 useEffect와 동일한 방식)
+  useEffect(() => {
+    if (!loaded || !currentWorkId) return;
+    setTimeOpenIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(records.map((r) => r.id));
+      let changed = false;
+      const next = new Set();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      if (!changed) return prev;
+      AsyncStorage.setItem(timeOpenCardsKeyFor(currentWorkId), JSON.stringify(Array.from(next))).catch((e) =>
+        console.warn('시간 열림 상태 정리 실패', e)
+      );
+      return next;
+    });
+  }, [records, loaded, currentWorkId]);
 
   const handleDeleteSelected = useCallback(() => {
     const count = selectedIds.size;
@@ -1765,6 +1833,37 @@ function App() {
     return records.filter((r) => getMonthKey(r) === selectedMonth);
   }, [records, selectedMonth, dateFilter]);
 
+  // 지금 화면에 보이는(필터링된) 기록이 전부 시간 열림 상태인지 여부.
+  // "전체 시간 열기/닫기" 버튼의 활성 표시(및 다음에 누르면 열지 닫을지 판단)에 쓰인다.
+  const allTimesOpen = useMemo(
+    () => displayedRecords.length > 0 && displayedRecords.every((r) => timeOpenIds.has(r.id)),
+    [displayedRecords, timeOpenIds]
+  );
+
+  // 선택 버튼 왼쪽의 "전체 시간 열기/닫기" 버튼에서 호출한다. 지금 보이는 기록이 전부
+  // 열려 있으면 전부 닫고, 하나라도 닫혀 있으면 전부 연다. allOpen 여부는 매번 최신 상태
+  // (prev)를 기준으로 다시 계산하므로, 버튼을 빠르게 연달아 누르거나 다른 곳에서 개별
+  // 카드를 막 닫은 직후에 눌러도 어긋나지 않는다. 바뀐 결과는 한 번만 저장소에 써서
+  // (카드 개수만큼 여러 번 쓰지 않음) 디스크 I/O도 최소화한다.
+  const toggleAllTimesOpen = useCallback(() => {
+    setTimeOpenIds((prev) => {
+      const displayedIds = displayedRecords.map((r) => r.id);
+      const allOpen = displayedIds.length > 0 && displayedIds.every((id) => prev.has(id));
+      const next = new Set(prev);
+      if (allOpen) {
+        displayedIds.forEach((id) => next.delete(id));
+      } else {
+        displayedIds.forEach((id) => next.add(id));
+      }
+      if (currentWorkId) {
+        AsyncStorage.setItem(timeOpenCardsKeyFor(currentWorkId), JSON.stringify(Array.from(next))).catch((e) =>
+          console.warn('시간 열림 상태 저장 실패', e)
+        );
+      }
+      return next;
+    });
+  }, [displayedRecords, currentWorkId]);
+
   const renderItem = useCallback(
     ({ item }) => {
       const isSelected = selectedIds.has(item.id);
@@ -1774,19 +1873,24 @@ function App() {
           isSelected={isSelected}
           isEditing={editingId === item.id}
           isExpanded={expandedIds.has(item.id)}
+          isTimeOpen={timeOpenIds.has(item.id)}
           selectMode={selectMode}
           weatherIcon={weatherEmoji(item.weather)}
           onToggleSelect={toggleSelectItem}
           onRequestEdit={handleEdit}
           onToggleExpand={toggleCardExpanded}
+          onToggleTime={toggleCardTimeOpen}
         />
       );
     },
-    // onToggleSelect/onRequestEdit/onToggleExpand는 useCallback으로 고정된 참조라 여기 넣지
-    // 않아도 안전하지만, 명시성을 위해 남겨둠. records는 본문에서 쓰지 않으므로 제외해서
-    // 기록이 늘어나도(수정/삭제/추가 시) 리스트 전체가 불필요하게 다시 렌더링되지 않게 함.
-    [editingId, selectMode, selectedIds, expandedIds, toggleSelectItem, handleEdit, toggleCardExpanded]
+    // onToggleSelect/onRequestEdit/onToggleExpand/onToggleTime은 useCallback으로 고정된
+    // 참조라 여기 넣지 않아도 안전하지만, 명시성을 위해 남겨둠. records는 본문에서 쓰지
+    // 않으므로 제외해서 기록이 늘어나도(수정/삭제/추가 시) 리스트 전체가 불필요하게
+    // 다시 렌더링되지 않게 함. timeOpenIds는 값이 바뀔 때만 화면에 떠 있는 카드들에
+    // 새 열림 상태를 전달하기 위해 포함.
+    [editingId, selectMode, selectedIds, expandedIds, timeOpenIds, toggleSelectItem, handleEdit, toggleCardExpanded, toggleCardTimeOpen]
   );
+
 
 
   // 기록이 많아져도 하루 단위로 묶어 스크롤하며 스캔하기 쉽게 함.
@@ -2084,7 +2188,8 @@ function App() {
         selectMode={selectMode}
         selectedIds={selectedIds}
         toggleSelectMode={toggleSelectMode}
-        handleSelectAll={handleSelectAll}
+        allTimesOpen={allTimesOpen}
+        toggleAllTimesOpen={toggleAllTimesOpen}
         handleDeleteSelected={handleDeleteSelected}
         showDateFilterPicker={showDateFilterPicker}
         setShowDateFilterPicker={setShowDateFilterPicker}
@@ -2628,8 +2733,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E8DCC8',
   },
-  selectAllButton: { paddingVertical: 4 },
-  selectAllButtonText: { fontSize: 22, fontWeight: '600', color: '#8A4B2E' },
   selectCountText: { fontSize: 22, fontWeight: '600', color: '#3E362D', flexShrink: 1 },
   selectDeleteButton: {
     backgroundColor: '#F6DCDC',
@@ -2668,7 +2771,7 @@ const styles = StyleSheet.create({
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
   // 장소가 카드에서 가장 먼저 눈에 들어와야 하므로, 본문보다 확실히 크고
   // 진한 포인트 색을 써서 다른 요소들과 대비되게 한다.
-  cardPlace: { flex: 1, fontSize: 34, fontWeight: '800', color: '#8A4B2E', letterSpacing: 0.2 },
+  cardPlace: { flex: 1, fontSize: 31, fontWeight: '800', color: '#8A4B2E', letterSpacing: 0.2 },
   cardExpandChevron: { fontSize: 20, color: '#B0A38F', marginLeft: 2 },
   // 평소엔 존재감 없이 묻혀 있다가, 궁금할 때만 누르는 작은 시계 아이콘
   cardTimeToggle: { fontSize: 20, opacity: 0.45 },
