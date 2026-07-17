@@ -718,34 +718,41 @@ const ListDrawer = React.memo(function ListDrawer({
                   <Text style={styles.drawerSummaryText} numberOfLines={1}>
                     {listFilterLabel} · {displayedRecordsCount}건
                   </Text>
-                  <TouchableOpacity
-                    style={[styles.selectModeButton, allTimesOpen && styles.selectModeButtonActive]}
-                    onPress={toggleAllTimesOpen}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  >
-                    <Text
-                      style={[
-                        styles.selectModeButtonText,
-                        allTimesOpen && styles.selectModeButtonTextActive,
-                      ]}
-                      numberOfLines={1}
+                  {/* 시간/선택 버튼을 하나의 그룹으로 묶어서, 줄의 justifyContent:
+                      space-between이 "자식 3개를 줄 전체에 고르게 벌려놓는" 게 아니라
+                      "요약 텍스트 vs 버튼 그룹" 2개만 좌우로 밀어내게 한다. 이렇게 해야
+                      두 버튼이 항상 서로 붙어 있고, 요약 텍스트 길이와 무관하게 그 사이
+                      간격이 벌어지지 않는다. */}
+                  <View style={styles.selectButtonGroup}>
+                    <TouchableOpacity
+                      style={[styles.timeToggleButton, allTimesOpen && styles.selectModeButtonActive]}
+                      onPress={toggleAllTimesOpen}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                     >
-                      {allTimesOpen ? '🕒 시간닫기' : '🕒 시간열기'}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.selectModeButton, selectMode && styles.selectModeButtonActive]}
-                    onPress={toggleSelectMode}
-                  >
-                    <Text
-                      style={[
-                        styles.selectModeButtonText,
-                        selectMode && styles.selectModeButtonTextActive,
-                      ]}
+                      <Text
+                        style={[
+                          styles.selectModeButtonText,
+                          allTimesOpen && styles.selectModeButtonTextActive,
+                        ]}
+                      >
+                        🕒
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.selectModeButton, selectMode && styles.selectModeButtonActive]}
+                      onPress={toggleSelectMode}
                     >
-                      {selectMode ? '취소' : '선택'}
-                    </Text>
-                  </TouchableOpacity>
+                      <Text
+                        style={[
+                          styles.selectModeButtonText,
+                          selectMode && styles.selectModeButtonTextActive,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {selectMode ? '취소' : '선택'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
 
                 {selectMode && (
@@ -2705,6 +2712,28 @@ const styles = StyleSheet.create({
     maxWidth: 220,
   },
   monthFilterButtonText: { fontSize: 22, fontWeight: '600', color: '#3E362D' },
+  // 시간/선택 버튼을 감싸는 그룹. 이 View가 있어야 selectModeRow 입장에서 자식이
+  // "요약 텍스트"와 "버튼 그룹" 단 2개가 되어, 두 버튼 사이가 벌어지지 않는다.
+  selectButtonGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  // 시계 이모지 하나만 담는 작은 버튼. "시간" 글자 없이 아이콘만 쓰므로 폭이 작아도
+  // 세로로 줄바꿈될 글자 자체가 없어(이모지 1개는 줄바꿈 대상이 아님) 별도 줄 분리
+  // 없이도 안전하다.
+  timeToggleButton: {
+    backgroundColor: '#fff',
+    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: '#E8DCC8',
+    minWidth: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   selectModeButton: {
     backgroundColor: '#fff',
     borderRadius: 8,
@@ -2712,7 +2741,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderWidth: 1,
     borderColor: '#E8DCC8',
-    flexShrink: 1,
+    // minWidth로 하한선을 정해두면, 요약 텍스트가 길어져 줄 폭이 좁아져도(작은 화면,
+    // 긴 필터 라벨 등) "선택"/"취소" 텍스트가 이 폭 아래로 눌리지 않는다 — 짧은
+    // 라벨이 한 글자씩 세로로 줄바꿈되던 근본 원인을 원천 차단.
+    minWidth: 56,
+    alignItems: 'center',
+    flexShrink: 0,
   },
   selectModeButtonActive: {
     backgroundColor: '#F6DCC4',
