@@ -551,7 +551,7 @@ const ListDrawer = React.memo(function ListDrawer({
             },
           ]}
         >
-          <View style={[styles.drawerHeaderBar, { paddingTop: insets.top + 3 }]}>
+          <View style={[styles.drawerHeaderBar, { paddingTop: insets.top + 12 }]}>
             <Text style={styles.drawerTitle}>지난 기록</Text>
             <TouchableOpacity onPress={closeListDrawer} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
               <Text style={styles.drawerCloseText}>닫기</Text>
@@ -1682,7 +1682,7 @@ function App() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
       >
-        <View style={[styles.form, { paddingTop: insets.top + 3 }]}>
+        <View style={[styles.form, { paddingTop: insets.top + 12 }]}>
           {hasCorruptedBackup && (
             <View style={styles.backupBanner}>
               <Text style={styles.backupBannerText}>
