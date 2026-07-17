@@ -735,7 +735,7 @@ const ListDrawer = React.memo(function ListDrawer({
                           allTimesOpen && styles.selectModeButtonTextActive,
                         ]}
                       >
-                        🕒
+                        시간
                       </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
