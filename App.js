@@ -386,31 +386,60 @@ function TimePicker({ value, onChange }) {
   const [hourText, setHourText] = useState(String(hour12));
   const [minuteText, setMinuteText] = useState(pad(minute));
 
+  // 우리가 직접 타이핑해서 발생시킨 onChange가 되돌아왔을 때는 입력 중인 텍스트를
+  // 다시 덮어쓰지 않기 위한 플래그. (예: 분을 "45"로 치려고 "4"만 쳤는데, 그 즉시
+  // onChange -> 부모 state 갱신 -> 이 컴포넌트 재렌더 -> 아래 useEffect가 "04"로
+  // 되돌려버리면, 이어서 "5"를 쳐도 slice(0,2) 때문에 뒤에 붙는 "5"가 잘려나가
+  // 두 자리 숫자를 아예 입력할 수 없게 된다. 오전/오후 전환이나 수정 화면 진입처럼
+  // "내가 타이핑한 게 아닌" 외부 변경에서만 텍스트를 동기화하도록 구분한다.)
+  const skipNextSyncRef = useRef(false);
+  // 시(hour) 두 자리를 다 입력했을 때 분(minute) 입력창으로 자동으로 넘어가기 위한 참조
+  const minuteInputRef = useRef(null);
+
   // 오전/오후 전환이나 외부에서 값이 바뀌었을 때 입력창 텍스트도 함께 동기화
   useEffect(() => {
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
     setHourText(String(hour12));
     setMinuteText(pad(minute));
   }, [hour12, minute]);
 
   const handleHourChange = (raw) => {
     const text = raw.replace(/[^0-9]/g, '').slice(0, 2);
-    setHourText(text);
-    if (text === '') return;
+    if (text === '') {
+      setHourText('');
+      return;
+    }
     const h = Math.min(Math.max(parseInt(text, 10), 1), 12);
+    // 두 자리를 다 입력한 시점부터는(예: "13"→12로 클램프) 화면에도 실제 반영되는
+    // 값을 보여줘서 입력창 표시와 실제 저장값이 어긋나지 않게 한다.
+    setHourText(text.length === 2 ? String(h) : text);
     const next = new Date(value);
     let hh = h % 12;
     if (pm) hh += 12;
     next.setHours(hh);
+    skipNextSyncRef.current = true;
     onChange(next);
+    // 시(hour)를 두 자리 다 입력했으면 자동으로 분(minute) 입력창으로 넘어간다
+    if (text.length === 2) {
+      minuteInputRef.current?.focus();
+    }
   };
 
   const handleMinuteChange = (raw) => {
     const text = raw.replace(/[^0-9]/g, '').slice(0, 2);
-    setMinuteText(text);
-    if (text === '') return;
+    if (text === '') {
+      setMinuteText('');
+      return;
+    }
     const m = Math.min(Math.max(parseInt(text, 10), 0), 59);
+    // 시와 동일한 이유로, 두 자리를 다 입력했으면 클램프된 실제 값을 화면에 보여준다.
+    setMinuteText(text.length === 2 ? pad(m) : text);
     const next = new Date(value);
     next.setMinutes(m);
+    skipNextSyncRef.current = true;
     onChange(next);
   };
 
@@ -437,6 +466,7 @@ function TimePicker({ value, onChange }) {
         />
         <Text style={styles.timeColon}>:</Text>
         <TextInput
+          ref={minuteInputRef}
           style={styles.timeTextInput}
           value={minuteText}
           onChangeText={handleMinuteChange}
