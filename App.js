@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
@@ -527,6 +528,9 @@ const ListDrawer = React.memo(function ListDrawer({
   listFilterLabel,
   setShowMonthPicker,
 }) {
+  // 기기별 실제 상태바/노치 높이를 받아와서 헤더 위 여백을 정확히 맞춘다.
+  // (SDK 57부터 android edge-to-edge가 기본 적용되면서 고정 padding 값이 기기마다 안 맞았음)
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={drawerMounted} transparent animationType="none" onRequestClose={closeListDrawer}>
       <View style={styles.drawerOverlayWrap}>
@@ -547,7 +551,7 @@ const ListDrawer = React.memo(function ListDrawer({
             },
           ]}
         >
-          <View style={styles.drawerHeaderBar}>
+          <View style={[styles.drawerHeaderBar, { paddingTop: insets.top + 3 }]}>
             <Text style={styles.drawerTitle}>지난 기록</Text>
             <TouchableOpacity onPress={closeListDrawer} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
               <Text style={styles.drawerCloseText}>닫기</Text>
@@ -720,7 +724,9 @@ const ListDrawer = React.memo(function ListDrawer({
   );
 });
 
-export default function App() {
+function App() {
+  // 기기별 실제 상태바/노치 높이를 받아와서 헤더 위 여백을 정확히 맞춘다.
+  const insets = useSafeAreaInsets();
   // 작품(소설) 목록과 현재 보고 있는 작품. worksLoaded 전까지는 어떤 작품의
   // 기록도 함부로 렌더링하지 않는다(다른 작품 기록이 잠깐 섞여 보이는 것을 방지).
   const [works, setWorks] = useState([]);
@@ -1676,7 +1682,7 @@ export default function App() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
       >
-        <View style={styles.form}>
+        <View style={[styles.form, { paddingTop: insets.top + 3 }]}>
           {hasCorruptedBackup && (
             <View style={styles.backupBanner}>
               <Text style={styles.backupBannerText}>
@@ -1776,7 +1782,14 @@ export default function App() {
                 </TouchableOpacity>
               </View>
               <TouchableOpacity style={styles.pickerButton} onPress={() => setShowStartPicker((v) => !v)}>
-                <Text style={styles.pickerButtonText}>{formatTime(startTime)}</Text>
+                <Text
+                  style={styles.pickerButtonText}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.6}
+                >
+                  {formatTime(startTime)}
+                </Text>
               </TouchableOpacity>
               {showStartPicker && (
                 <View style={styles.inlinePickerWrap}>
@@ -1811,7 +1824,14 @@ export default function App() {
                 </TouchableOpacity>
               </View>
               <TouchableOpacity style={styles.pickerButton} onPress={() => setShowEndPicker((v) => !v)}>
-                <Text style={styles.pickerButtonText}>{formatTime(endTime)}</Text>
+                <Text
+                  style={styles.pickerButtonText}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.6}
+                >
+                  {formatTime(endTime)}
+                </Text>
               </TouchableOpacity>
               {showEndPicker && (
                 <View style={styles.inlinePickerWrap}>
@@ -2055,13 +2075,23 @@ export default function App() {
   );
 }
 
+// useSafeAreaInsets를 쓰려면 SafeAreaProvider가 App보다 바깥에 있어야 하므로,
+// 실제 화면 내용(App)을 SafeAreaProvider로 한 번 감싸주는 최상위 컴포넌트.
+export default function Root() {
+  return (
+    <SafeAreaProvider>
+      <App />
+    </SafeAreaProvider>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: '#FBF6F0' },
   listContent: { paddingBottom: 260 },
   formScreenContent: { paddingBottom: 60 },
   form: {
     padding: 20,
-    paddingTop: Platform.OS === 'android' ? 56 : 60,
+    // paddingTop은 실제 렌더링 시 insets.top 기반 인라인 값으로 덮어씀 (기기별 안전영역 반영)
   },
   formTopRow: {
     flexDirection: 'row',
@@ -2192,6 +2222,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E8DCC8',
     marginTop: 8,
+    alignItems: 'center',
   },
   pickerButtonText: { fontSize: 31, color: '#3E362D' },
   inlinePickerWrap: {
@@ -2364,7 +2395,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 18,
-    paddingTop: Platform.OS === 'android' ? 52 : 54,
+    // paddingTop은 실제 렌더링 시 insets.top 기반 인라인 값으로 덮어씀 (기기별 안전영역 반영)
     paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#E8DCC8',
